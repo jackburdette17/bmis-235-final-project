@@ -67,7 +67,7 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-of
   <div class="top"><h2 id="title"></h2><span class="chips" id="meta"></span></div>
   <div class="notes"><h3>Tuning notes</h3><ul id="notes"></ul></div>
   <h3 class="sh">Tyre strategy</h3>
-  <p class="lg">S soft, M medium, H hard, I intermediate. The number on each tyre is laps in that stint. The window runs from when the tyre starts fading to just before the cliff. Half and full dry races assume the rule that forces two different compounds.</p>
+  <p class="lg">S soft, M medium, H hard, I intermediate. The number on each tyre is laps in that stint. The window runs from when the tyre starts fading to just before the cliff. Every race has at least one stop, and dry races use two different compounds. Shorter races wear tyres faster per lap than a full distance, though not in direct proportion.</p>
   <div class="tyres" id="tyres"></div>
   <div class="grid" id="out"></div>
   <p class="fine">Generated starting points, not lap-time-tested setups. Every value comes from one baseline plus adjustments for track, weather, input and balance. Test a few laps and use the notes to fine-tune.</p>
@@ -145,19 +145,20 @@ function notes(){
   return n;
 }
 
-// race lengths: Short is 5 laps, the rest are a share of the full distance
-const LEN=[["Short",0],["Medium",.25],["Half",.5],["Full",1]];
+// race lengths as a share of full distance. WEAR_EXP: tyres wear faster per lap in shorter races, but not in direct proportion (1 would be fully proportional, 0 no change)
+const LEN=[["Short",.25],["Medium",.35],["Half",.5],["Full",1]];
+const WEAR_EXP=.6;
 const CP={S:["Soft","#e5383b","#fff"],M:["Medium","#f2c230","#111"],H:["Hard","#e8ecea","#111"],I:["Intermediate","#2e9d4f","#fff"]};
-function life(c,wr,o){
+function life(c,wr,o,f){
   const base={S:26-16*wr,M:36-20*wr,H:46-22*wr,I:34-14*wr}[c];
-  return Math.max(8,Math.round(base*(o>0?.92:o<0?.96:1))); // oversteery eats rears, understeery eats fronts
+  return Math.max(4,Math.round(base*Math.pow(f,WEAR_EXP)*(o>0?.92:o<0?.96:1))); // oversteery eats rears, understeery eats fronts
 }
-function plan(L,wr,o,wet,two){
+function plan(L,wr,o,wet,two,f){
   const cs=wet?["I"]:["S","M","H"], lf={}, pace={S:0,M:.5,H:1,I:0};
-  cs.forEach(c=>lf[c]=life(c,wr,o));
+  cs.forEach(c=>lf[c]=life(c,wr,o,f));
   const cap=c=>Math.floor(lf[c]*.9); // pit before the tyre cliff
   const combos=(n,i=0)=>n?cs.slice(i).flatMap((c,j)=>combos(n-1,i+j).map(r=>[c,...r])):[[]];
-  for(let stops=two?1:0;stops<=4;stops++){
+  for(let stops=1;stops<=5;stops++){
     let best=null;
     for(const q of combos(stops+1)){
       if(two&&new Set(q).size<2) continue;
@@ -175,7 +176,7 @@ function tyres(){
   const full=TRACKS[s.trk][4], wr=TRACKS[s.trk][5], wet=s.wx==="wet";
   const o={oversteery:1,balanced:0,understeery:-1}[s.bal];
   document.getElementById("tyres").innerHTML=LEN.map(([nm,f])=>{
-    const L=f?Math.round(full*f):5, p=plan(L,wr,o,wet,!wet&&f>=.5);
+    const L=Math.round(full*f), p=plan(L,wr,o,wet,!wet,f);
     let body="<p>No clean plan found.</p>";
     if(p){
       const chips=p.st.map(x=>`<span class="tc" style="background:${CP[x.c][1]};color:${CP[x.c][2]}" title="${CP[x.c][0]}">${x.c}<small>${x.n}</small></span>`).join("");
@@ -185,7 +186,7 @@ function tyres(){
         const a=Math.max(start+3,cum-Math.max(2,Math.round(.12*l))), z=Math.max(cum,Math.min(cum+Math.max(2,Math.round(.08*l)),start+l));
         lines.push(`<li>Stop ${i+1}: pit at end of lap <b>${cum}</b> <span>(window laps ${a} to ${z})</span></li>`);
       });
-      body=`<div class="tcs">${chips}</div><ul>${lines.join("")||`<li>No stop needed: run ${CP[p.st[0].c][0]} all race</li>`}</ul>`;
+      body=`<div class="tcs">${chips}</div><ul>${lines.join("")}</ul>`;
     }
     return `<div class="tcard"><h4>${nm} <span>${L} laps</span></h4>${body}</div>`;
   }).join("");
