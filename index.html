@@ -41,6 +41,15 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-of
 .notes h3{margin:0 0 6px;font-size:1.05rem}
 .notes ul{margin:0;padding-left:1.1rem}.notes li{margin:5px 0}
 .fine{color:var(--mu);font-size:.85rem;max-width:68ch}
+.sh{margin:6px 0 4px;font-size:1.2rem}.lg{color:var(--mu);font-size:.85rem;margin:0 0 10px;max-width:70ch}
+.tyres{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:16px}
+.tcard{background:var(--pn);border-radius:6px;border-top:5px solid var(--ac);padding:12px 14px}
+.tcard h4{margin:0 0 8px;display:flex;justify-content:space-between;font-size:1.05rem}
+.tcard h4 span{color:var(--mu);font-weight:400;font-size:.9rem}
+.tcs{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}
+.tc{display:inline-flex;align-items:baseline;gap:5px;padding:3px 9px;border-radius:4px;font-weight:700;border:1px solid var(--ln)}
+.tc small{font-weight:400}
+.tcard ul{margin:0;padding-left:1.1rem}.tcard li{margin:3px 0}.tcard li span{color:var(--mu)}
 @media(max-width:820px){.wrap{grid-template-columns:1fr}aside{position:static}}
 </style>
 </head>
@@ -57,22 +66,25 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-of
 <main>
   <div class="top"><h2 id="title"></h2><span class="chips" id="meta"></span></div>
   <div class="notes"><h3>Tuning notes</h3><ul id="notes"></ul></div>
+  <h3 class="sh">Tyre strategy</h3>
+  <p class="lg">S soft, M medium, H hard, I intermediate. The number on each tyre is laps in that stint. The window runs from when the tyre starts fading to just before the cliff. Half and full dry races assume the rule that forces two different compounds.</p>
+  <div class="tyres" id="tyres"></div>
   <div class="grid" id="out"></div>
   <p class="fine">Generated starting points, not lap-time-tested setups. Every value comes from one baseline plus adjustments for track, weather, input and balance. Test a few laps and use the notes to fine-tune.</p>
 </main>
 </div>
 
 <script>
-// name, downforce need (-1 low drag .. 1 high downforce), bumpiness/kerbs (0-1), traction demand (0-1)
+// name, downforce need (-1 low drag .. 1 high downforce), bumpiness/kerbs (0-1), traction demand (0-1), full race laps, tyre wear (0 gentle .. 1 harsh)
 const TRACKS=[
-["Australia (Melbourne)",0,.3,.5],["China (Shanghai)",.2,0,.3],["Japan (Suzuka)",.4,.3,0],
-["Bahrain",.1,.2,.6],["Saudi Arabia (Jeddah)",-.3,.1,.2],["Miami",.1,.4,.4],
-["Canada (Montreal)",-.4,.6,.6],["Monaco",1,.6,.9],["Spain (Barcelona)",.5,0,.1],
-["Austria (Spielberg)",-.1,.5,.5],["Great Britain (Silverstone)",.1,.2,0],["Belgium (Spa)",-.5,.2,0],
-["Hungary (Budapest)",.9,.2,.6],["Netherlands (Zandvoort)",.6,.3,.2],["Italy (Monza)",-1,.4,.5],
-["Spain (Madrid)",.3,.2,.4],["Azerbaijan (Baku)",-.7,.5,.6],["Singapore",.9,.7,.8],
-["USA (Austin)",.3,.8,.2],["Mexico City",.8,.3,.5],["Brazil (Sao Paulo)",.2,.7,.4],
-["Las Vegas",-.8,.1,.5],["Qatar (Lusail)",.4,.5,.1],["Abu Dhabi (Yas Marina)",.2,.2,.7]
+["Australia (Melbourne)",0,.3,.5,58,.4],["China (Shanghai)",.2,0,.3,56,.7],["Japan (Suzuka)",.4,.3,0,53,.8],
+["Bahrain",.1,.2,.6,57,.8],["Saudi Arabia (Jeddah)",-.3,.1,.2,50,.4],["Miami",.1,.4,.4,57,.5],
+["Canada (Montreal)",-.4,.6,.6,70,.4],["Monaco",1,.6,.9,78,.1],["Spain (Barcelona)",.5,0,.1,66,.9],
+["Austria (Spielberg)",-.1,.5,.5,71,.5],["Great Britain (Silverstone)",.1,.2,0,52,.8],["Belgium (Spa)",-.5,.2,0,44,.6],
+["Hungary (Budapest)",.9,.2,.6,70,.5],["Netherlands (Zandvoort)",.6,.3,.2,72,.7],["Italy (Monza)",-1,.4,.5,53,.3],
+["Spain (Madrid)",.3,.2,.4,57,.5],["Azerbaijan (Baku)",-.7,.5,.6,51,.3],["Singapore",.9,.7,.8,62,.5],
+["USA (Austin)",.3,.8,.2,56,.7],["Mexico City",.8,.3,.5,71,.4],["Brazil (Sao Paulo)",.2,.7,.4,71,.6],
+["Las Vegas",-.8,.1,.5,50,.3],["Qatar (Lusail)",.4,.5,.1,57,.9],["Abu Dhabi (Yas Marina)",.2,.2,.7,58,.4]
 ];
 // key: label, min, max, step, decimals, unit
 const P={
@@ -132,6 +144,52 @@ function notes(){
   if(b>=.6) n.push("Bumpy or kerb-heavy track: suspension is softer and ride height raised to ride the kerbs.");
   return n;
 }
+
+// race lengths: Short is 5 laps, the rest are a share of the full distance
+const LEN=[["Short",0],["Medium",.25],["Half",.5],["Full",1]];
+const CP={S:["Soft","#e5383b","#fff"],M:["Medium","#f2c230","#111"],H:["Hard","#e8ecea","#111"],I:["Intermediate","#2e9d4f","#fff"]};
+function life(c,wr,o){
+  const base={S:26-16*wr,M:36-20*wr,H:46-22*wr,I:34-14*wr}[c];
+  return Math.max(8,Math.round(base*(o>0?.92:o<0?.96:1))); // oversteery eats rears, understeery eats fronts
+}
+function plan(L,wr,o,wet,two){
+  const cs=wet?["I"]:["S","M","H"], lf={}, pace={S:0,M:.5,H:1,I:0};
+  cs.forEach(c=>lf[c]=life(c,wr,o));
+  const cap=c=>Math.floor(lf[c]*.9); // pit before the tyre cliff
+  const combos=(n,i=0)=>n?cs.slice(i).flatMap((c,j)=>combos(n-1,i+j).map(r=>[c,...r])):[[]];
+  for(let stops=two?1:0;stops<=4;stops++){
+    let best=null;
+    for(const q of combos(stops+1)){
+      if(two&&new Set(q).size<2) continue;
+      const sq=[...q].sort((a,b)=>pace[a]-pace[b]);
+      let rem=L; const st=sq.map((c,i)=>{const n=Math.min(cap(c),rem-(sq.length-i-1)*5);rem-=n;return {c,n};});
+      if(rem>0||(st.length>1&&st.some(x=>x.n<5))) continue;
+      const score=st.reduce((a,x)=>a+x.n*pace[x.c],0);
+      if(!best||score<best.score) best={st,score};
+    }
+    if(best) return {st:best.st,lf};
+  }
+  return null;
+}
+function tyres(){
+  const full=TRACKS[s.trk][4], wr=TRACKS[s.trk][5], wet=s.wx==="wet";
+  const o={oversteery:1,balanced:0,understeery:-1}[s.bal];
+  document.getElementById("tyres").innerHTML=LEN.map(([nm,f])=>{
+    const L=f?Math.round(full*f):5, p=plan(L,wr,o,wet,!wet&&f>=.5);
+    let body="<p>No clean plan found.</p>";
+    if(p){
+      const chips=p.st.map(x=>`<span class="tc" style="background:${CP[x.c][1]};color:${CP[x.c][2]}" title="${CP[x.c][0]}">${x.c}<small>${x.n}</small></span>`).join("");
+      let cum=0; const lines=[];
+      p.st.slice(0,-1).forEach((x,i)=>{
+        const start=cum; cum+=x.n; const l=p.lf[x.c];
+        const a=Math.max(start+3,cum-Math.max(2,Math.round(.12*l))), z=Math.max(cum,Math.min(cum+Math.max(2,Math.round(.08*l)),start+l));
+        lines.push(`<li>Stop ${i+1}: pit at end of lap <b>${cum}</b> <span>(window laps ${a} to ${z})</span></li>`);
+      });
+      body=`<div class="tcs">${chips}</div><ul>${lines.join("")||`<li>No stop needed: run ${CP[p.st[0].c][0]} all race</li>`}</ul>`;
+    }
+    return `<div class="tcard"><h4>${nm} <span>${L} laps</span></h4>${body}</div>`;
+  }).join("");
+}
 function render(){
   const v=gen();
   document.body.classList.toggle("wet",s.wx==="wet");
@@ -143,6 +201,7 @@ function render(){
       return `<div class="p"><div class="pt"><span>${lab}</span><b>${v[k].toFixed(dec)}${u}</b></div><div class="rl"><i style="width:${pct}%"></i><u style="left:${pct}%"></u></div></div>`;
     }).join("")+`</section>`).join("");
   document.getElementById("notes").innerHTML=notes().map(t=>`<li>${t}</li>`).join("");
+  tyres();
 }
 function seg(id,opts){
   const el=document.getElementById(id);
