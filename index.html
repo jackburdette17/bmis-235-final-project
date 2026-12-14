@@ -18,6 +18,8 @@ h1{font-size:1.55rem;line-height:1.15;margin:0 0 6px}
 .lbl,label{display:block;font-weight:700;font-size:.9rem;margin-bottom:6px}
 .opts{display:grid;gap:6px}
 .opts.two{grid-template-columns:1fr 1fr}
+.opts.three{grid-template-columns:1fr 1fr 1fr}
+[hidden]{display:none!important}
 button,select{font:inherit;color:var(--ink);background:var(--pn);border:1.5px solid var(--ln);border-radius:4px;padding:9px 10px;cursor:pointer;text-align:left}
 select{width:100%}
 button[aria-pressed=true]{border-color:var(--ac);background:var(--ac);color:#fff}
@@ -59,7 +61,8 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-of
   <h1>F1 26 Setup Finder</h1>
   <p class="sub">Pick how you drive and how you want the car to feel. Copy the numbers into the game.</p>
   <div class="grp"><span class="lbl">Input</span><div class="opts two" id="inp"></div></div>
-  <div class="grp"><span class="lbl">Weather</span><div class="opts two" id="wx"></div></div>
+  <div class="grp"><span class="lbl">Weather</span><div class="opts three" id="wx"></div></div>
+  <div class="grp" id="mxg" hidden><span class="lbl">Mixed weather starts</span><div class="opts two" id="mx"></div></div>
   <div class="grp"><label for="trk">Track</label><select id="trk"></select></div>
   <div class="grp"><span class="lbl">Car balance</span><div class="opts" id="bal"></div></div>
 </aside>
@@ -67,7 +70,7 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-of
   <div class="top"><h2 id="title"></h2><span class="chips" id="meta"></span></div>
   <div class="notes"><h3>Tuning notes</h3><ul id="notes"></ul></div>
   <h3 class="sh">Tyre strategy</h3>
-  <p class="lg">S soft, M medium, H hard, I intermediate. The number on each tyre is laps in that stint. The window runs from when the tyre starts fading to just before the cliff. Every race has at least one stop, and dry races use two different compounds. Shorter races wear tyres faster per lap than a full distance, though not in direct proportion.</p>
+  <p class="lg">S soft, M medium, H hard, I intermediate. The number on each tyre is laps in that stint. The window runs from when the tyre starts fading to just before the cliff. Every race has at least one stop, and dry races use two different compounds. Shorter races wear tyres faster per lap than a full distance, though not in direct proportion. In mixed weather the weather-change stop is an estimate that assumes the change comes around half distance, so box when the conditions actually flip.</p>
   <div class="tyres" id="tyres"></div>
   <div class="grid" id="out"></div>
   <p class="fine">Generated starting points, not lap-time-tested setups. Every value comes from one baseline plus adjustments for track, weather, input and balance. Test a few laps and use the notes to fine-tune.</p>
@@ -104,7 +107,7 @@ const SECTIONS=[
 ["Suspension Geometry",["fc","rc","ft","rt"]],["Suspension",["fs","rs","fa","ra","fh","rh"]],
 ["Brakes",["bb","bp"]],["Tyres",["tfr","tfl","trr","trl"]]
 ];
-const s={inp:"wheel",wx:"dry",bal:"balanced",trk:0};
+const s={inp:"wheel",wx:"dry",mx:"dry",bal:"balanced",trk:0};
 
 function fin(k,x){
   const [,mn,mx,st,dec]=P[k];
@@ -113,7 +116,7 @@ function fin(k,x){
 }
 function gen(){
   const [,d,b,t]=TRACKS[s.trk];
-  const w=s.wx==="wet"?1:0, c=s.inp==="controller"?1:0;
+  const w=s.wx==="wet"?1:s.wx==="mixed"?.55:0, c=s.inp==="controller"?1:0; // mixed leans slightly wet: keeps wet grip, stays close to dry pace
   const o={oversteery:1,balanced:0,understeery:-1}[s.bal]; // +1 loose and pointy, -1 stable and pushy
   const tf=25+.8*w, tr=23+.8*w+.4*o;
   const raw={
@@ -139,6 +142,7 @@ function notes(){
     ?"Controller: the rear is set a bit more stable and brake pressure is lower to reduce lock-ups. If the car feels lazy on turn-in, lower off-throttle differential by 5%."
     :"Wheel: brake pressure is high for stronger braking. If you lock the fronts, lower pressure by 2 to 3 or move brake bias back one.");
   if(s.wx==="wet") n.push("Wet: more wing, softer springs and bars, higher ride height and an open on-throttle differential for traction. Raise tyre pressures a little more if it aquaplanes.");
+  if(s.wx==="mixed") n.push("Mixed weather: this setup sits between the dry and wet ones, leaning slightly wet so you keep grip when it rains while staying close to dry pace. You cannot change it mid-race, so brake a little earlier on the wet stint.");
   if(d>=.7) n.push("High-downforce track: keep wings high. Trim rear wing only if you lose too much on the straights.");
   if(d<=-.5) n.push("Low-drag track: wings are kept low for top speed. Add 2 to 3 rear wing if the car is too nervous in high-speed corners.");
   if(b>=.6) n.push("Bumpy or kerb-heavy track: suspension is softer and ride height raised to ride the kerbs.");
@@ -172,17 +176,31 @@ function plan(L,wr,o,wet,two,f){
   }
   return null;
 }
+function split(c,n,cap){const k=Math.max(1,Math.ceil(n/cap(c))),b=Math.floor(n/k),r=n-b*k;return Array.from({length:k},(_,i)=>({c,n:b+(i<r?1:0)}));}
+function mixedPlan(L,wr,o,f,dryFirst){
+  const lf={}; ["S","M","H","I"].forEach(c=>lf[c]=life(c,wr,o,f));
+  const cap=c=>Math.max(3,Math.floor(lf[c]*.9)), L1=Math.round(L*.5), L2=L-L1;
+  const pick=(list,n)=>list.find(c=>cap(c)>=n)||list[list.length-1];
+  const A=dryFirst?pick(["S","M","H"],L1):"I", B=dryFirst?"I":pick(["M","H"],L2);
+  const a=split(A,L1,cap), b=split(B,L2,cap);
+  return {st:[...a,...b],lf,bi:a.length-1};
+}
 function tyres(){
-  const full=TRACKS[s.trk][4], wr=TRACKS[s.trk][5], wet=s.wx==="wet";
+  const full=TRACKS[s.trk][4], wr=TRACKS[s.trk][5], wet=s.wx==="wet", mixed=s.wx==="mixed";
   const o={oversteery:1,balanced:0,understeery:-1}[s.bal];
   document.getElementById("tyres").innerHTML=LEN.map(([nm,f])=>{
-    const L=Math.round(full*f), p=plan(L,wr,o,wet,!wet,f);
+    const L=Math.round(full*f), p=mixed?mixedPlan(L,wr,o,f,s.mx==="dry"):plan(L,wr,o,wet,!wet,f);
     let body="<p>No clean plan found.</p>";
     if(p){
       const chips=p.st.map(x=>`<span class="tc" style="background:${CP[x.c][1]};color:${CP[x.c][2]}" title="${CP[x.c][0]}">${x.c}<small>${x.n}</small></span>`).join("");
       let cum=0; const lines=[];
       p.st.slice(0,-1).forEach((x,i)=>{
         const start=cum; cum+=x.n; const l=p.lf[x.c];
+        if(mixed&&i===p.bi){
+          const r=Math.max(3,Math.round(.1*L));
+          lines.push(`<li>Weather stop: pit when the weather flips, expected around lap <b>${cum}</b> <span>(window laps ${Math.max(start+3,cum-r)} to ${cum+r})</span></li>`);
+          return;
+        }
         const a=Math.max(start+3,cum-Math.max(2,Math.round(.12*l))), z=Math.max(cum,Math.min(cum+Math.max(2,Math.round(.08*l)),start+l));
         lines.push(`<li>Stop ${i+1}: pit at end of lap <b>${cum}</b> <span>(window laps ${a} to ${z})</span></li>`);
       });
@@ -194,8 +212,9 @@ function tyres(){
 function render(){
   const v=gen();
   document.body.classList.toggle("wet",s.wx==="wet");
+  document.getElementById("mxg").hidden=s.wx!=="mixed";
   document.getElementById("title").textContent=TRACKS[s.trk][0];
-  document.getElementById("meta").textContent=(s.inp==="wheel"?"Steering wheel":"Controller")+", "+(s.wx==="dry"?"dry":"wet")+", "+s.bal;
+  document.getElementById("meta").textContent=(s.inp==="wheel"?"Steering wheel":"Controller")+", "+({dry:"dry",wet:"wet",mixed:s.mx==="dry"?"mixed, dry to wet":"mixed, wet to dry"}[s.wx])+", "+s.bal;
   document.getElementById("out").innerHTML=SECTIONS.map(([name,keys])=>
     `<section class="sec"><h3>${name}</h3>`+keys.map(k=>{
       const [lab,mn,mx,,dec,u]=P[k], pct=((v[k]-mn)/(mx-mn)*100).toFixed(1);
@@ -210,11 +229,12 @@ function seg(id,opts){
   el.onclick=e=>{const bt=e.target.closest("button"); if(!bt) return; s[id]=bt.dataset.v; paint(); render();};
 }
 function paint(){
-  for(const id of ["inp","wx","bal"])
+  for(const id of ["inp","wx","mx","bal"])
     document.querySelectorAll("#"+id+" button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===s[id]));
 }
 seg("inp",[["wheel","Wheel"],["controller","Controller"]]);
-seg("wx",[["dry","Dry"],["wet","Wet"]]);
+seg("wx",[["dry","Dry"],["wet","Wet"],["mixed","Mixed"]]);
+seg("mx",[["dry","Dry, then wet"],["wet","Wet, then dry"]]);
 seg("bal",[["balanced","Balanced","Neutral all-rounder"],["oversteery","Oversteery","Pointy, rotates easily"],["understeery","Understeery","Stable, pushes wide"]]);
 const sel=document.getElementById("trk");
 sel.innerHTML=TRACKS.map((t,i)=>`<option value="${i}">${t[0]}</option>`).join("");
